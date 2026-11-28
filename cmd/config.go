@@ -77,7 +77,7 @@ var configSetCmd = &cobra.Command{
 	Use:   "set <key> <value>",
 	Short: "Save a setting",
 	Example: `  urlquery-cli config set apikey <key>
-  urlquery-cli config set access private
+  urlquery-cli config set access restricted
   urlquery-cli config set output ./downloads`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -110,8 +110,16 @@ func updateConfig(change func(map[string]string), done string) error {
 	}
 	settings := map[string]string{}
 	if data, err := os.ReadFile(path); err == nil {
-		if err := yaml.Unmarshal(data, &settings); err != nil {
+		// Files from urlquery-cli v0.2 also hold its flag defaults, such as
+		// meta: []; only the settings this version knows are kept.
+		saved := map[string]any{}
+		if err := yaml.Unmarshal(data, &saved); err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
+		}
+		for key, value := range saved {
+			if text, ok := value.(string); ok && text != "" && configKeys[key] != "" {
+				settings[key] = text
+			}
 		}
 	} else if !os.IsNotExist(err) {
 		return err

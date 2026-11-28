@@ -311,7 +311,7 @@ var reportSearchCmd = &cobra.Command{
 	Short: "Search reports",
 	Long: `Search reports from the last year. The query uses the report search syntax,
 for example url.domain:example.com or tags:phishing; see
-https://docs.urlquery.net for the fields.
+https://docs.urlquery.net/docs/concepts/search-syntax for the fields.
 
 --offset plus --limit can reach at most 10000 results.`,
 	Example: `  urlquery-cli report search 'url.domain:example.com' --summary

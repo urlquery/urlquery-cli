@@ -412,8 +412,9 @@ var yaraValidateCmd = &cobra.Command{
 var yaraTestCmd = &cobra.Command{
 	Use:   "test <file> <report_id>",
 	Short: "Run a rule source against a report",
-	Long: `Run a rule source against the scripts and response bodies of a report you can
-read, without saving the rule.`,
+	Long: `Run a rule source against the final DOM, scripts and stored response bodies
+of a report you can read, without saving the rule. Content written with
+document.write, and files inside archives, are not tested.`,
 	Example: `  urlquery-cli yara test kit.yar 0bd0eba2-82c7-4c39-bdec-dfa9d9fc582e --summary`,
 	Args:    cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {

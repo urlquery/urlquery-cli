@@ -36,7 +36,7 @@ stops; those answers are given before anything is queued, so the waiting URL
 is submitted once. The command fails if any URL failed. With --wait, each URL
 is followed until its analysis ends; use --parallel to follow several.`,
 	Example: `  urlquery-cli submit https://example.com
-  urlquery-cli submit https://example.com --access private --tags phishing,kit --meta ticket=SOC-123
+  urlquery-cli submit https://example.com --access restricted --tags phishing,kit --meta ticket=SOC-123
   urlquery-cli submit https://example.com --wait --summary
   urlquery-cli submit --file urls.txt --tags campaign_42 --summary
   cat urls.txt | urlquery-cli submit - --parallel 4 > submissions.ndjson`,

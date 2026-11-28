@@ -1,314 +1,176 @@
 # urlquery-cli
 
-A command-line client for the urlquery v2 API (`/public/v2`). It covers
-everything v2 offers: submissions, reports, reputation, host profiles, YARA
-rules and monitoring. It replaces urlquery-cli v0.2, which used the deprecated
-v1 API.
-The concepts behind them, such as report visibility, search syntax and
-detections, are explained at <https://docs.urlquery.net>.
+[![Release](https://img.shields.io/github/v/release/urlquery/urlquery-cli)](https://github.com/urlquery/urlquery-cli/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+The command-line client for [urlquery](https://urlquery.net), which analyzes
+URLs in an isolated browser and records what they do: redirects, HTTP traffic,
+scripts, downloads, detections and a screenshot.
+
+`urlquery-cli` covers the whole urlquery v2 API from your terminal, scripts and
+AI agents:
+
+- **Analyze URLs**, one at a time or in batches, and wait for the reports.
+- **Read reports**, download screenshots and captured content, and **compare**
+  two reports, down to the changed lines of a script.
+- **Search** a year of reports, and find the reports that share an IP, ASN or
+  domain.
+- **Look up reputation**, or export indicators for your blocklists.
+- **Pivot on infrastructure** with Host Profile: hosts sharing a certificate,
+  cookie, header or IP, and the redirects and loads between hosts.
+- **Write and test YARA rules** that scan every new analysis.
+- **Monitor threats** with watchlists of indicators and page monitors.
+
+Output is the API's JSON, ready for `jq`, or a short table with `--summary`.
+
+**Documentation: <https://docs.urlquery.net/docs/cli/overview>**
 
 ## Install
 
-Download the archive for your system from the
-[releases](https://github.com/urlquery/urlquery-cli/releases), check it against
-`checksums.txt`, and put `urlquery-cli` on your `PATH`. Or, with Go 1.25 or
-later:
+Download the archive for your platform (Linux, macOS or Windows, amd64 or
+arm64) from the [releases](https://github.com/urlquery/urlquery-cli/releases),
+check it, and put `urlquery-cli` on your `PATH`:
+
+```sh
+VERSION=0.8.1
+curl -LO https://github.com/urlquery/urlquery-cli/releases/download/v${VERSION}/urlquery-cli_${VERSION}_linux_amd64.tar.gz
+curl -LO https://github.com/urlquery/urlquery-cli/releases/download/v${VERSION}/checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+tar xzf urlquery-cli_${VERSION}_linux_amd64.tar.gz urlquery-cli
+sudo install urlquery-cli /usr/local/bin/
+```
+
+Or build it with Go 1.25 or later:
 
 ```sh
 go install github.com/urlquery/urlquery-cli@latest
 ```
 
-`urlquery-cli --version` prints the installed version. You need an API key from
-your [urlquery.net](https://urlquery.net) account.
+## Set up
 
-Shell completion for bash, zsh, fish and PowerShell:
-
-```sh
-urlquery-cli completion bash > /etc/bash_completion.d/urlquery-cli
-urlquery-cli completion zsh > "${fpath[1]}/_urlquery-cli"
-```
-
-## Moving from v0.2
-
-This version replaces urlquery-cli v0.2, which used the deprecated v1 API. The
-settings file and its keys (`apikey`, `access`, `useragent`, `output`) are the
-same, so your configuration keeps working. Some commands changed:
-
-| v0.2 | Now |
-|---|---|
-| `report <id> report` | `report get <id>` (or `report overview <id>`) |
-| `report <id> screenshot` | `report screenshot <id>` |
-| `report <id> resource <hash>` | `report resource <id> <hash>` |
-| `report <id> domain_graph` | Removed; domain graphs are no longer made |
-| `search <query>` | `report search <query>`, in the [search syntax](https://docs.urlquery.net/docs/concepts/search-syntax) |
-| `reputation <url>` | `reputation lookup <url>` |
-| `submit`, `submit status` | Unchanged; `--wait` waits for the report |
-
-Output is now the API's JSON data; add `--summary` for a table.
-
-## Configuration
+You need an API key from your [urlquery.net](https://urlquery.net) account.
 
 ```sh
 urlquery-cli config set apikey <your-api-key>
-urlquery-cli config set access private      # default submission access
-urlquery-cli config set output ./downloads  # where downloads are saved
-urlquery-cli config show                    # the API key is masked
-urlquery-cli config unset access
+urlquery-cli config set access restricted   # default visibility of your submissions
+urlquery-cli config show                    # the key is masked
 ```
 
-Settings are saved in `~/.urlquery-cli.yaml`, readable only by you. The
-keys are `apikey`, `base_url`, `output`, `access`, `useragent` and
-`device_type`. Flags override environment variables, which override the file:
-`URLQUERY_APIKEY`, `URLQUERY_BASE_URL`, `URLQUERY_OUTPUT`, `URLQUERY_ACCESS`,
-`URLQUERY_USERAGENT` and `URLQUERY_DEVICE_TYPE`. The global flags are
-`--apikey`, `--base-url` and `--output`.
+Settings are saved in `~/.urlquery-cli.yaml`, readable only by you. In CI and
+other automation, set `URLQUERY_APIKEY` instead. Every setting also has a flag
+and a `URLQUERY_*` environment variable; see
+[Configuration and output](https://docs.urlquery.net/docs/cli/configuration).
 
-## Quick start
+> [!IMPORTANT]
+> Without `--access` or a saved `access` setting, a submission is **public**:
+> every urlquery account can see its report. Choose `restricted` or `private`
+> for anything sensitive.
 
-Investigate a URL from submission to related infrastructure:
+## Quick tour
 
 ```sh
-# Analyze it privately and wait for the report, usually under a minute.
-urlquery-cli submit https://example.com/login --access private --wait --summary
+$ urlquery-cli submit https://example.com/login --access restricted --wait --summary
+QUEUE ID                              STATUS  REPORT ID                             ACCESS      URL
+672db9a7-3a06-48cf-b4bb-8369b844ea9a  done    54fed2d2-6784-469f-b356-23e25e462328  restricted  example.com/login
 
-# What the page did, and what urlquery and YARA flagged.
-urlquery-cli report overview <report_id> --summary
+$ urlquery-cli report overview 54fed2d2-6784-469f-b356-23e25e462328 --summary
+DATE                 REPORT ID                             ALERTS  IP             URL
+2026-11-28 19:37:30  54fed2d2-6784-469f-b356-23e25e462328  0       104.20.23.154  example.com/login
+```
+
+```sh
+# The screenshot, saved as <report_id>.png.
 urlquery-cli report screenshot <report_id>
 
 # Earlier reports of the same site, and what changed since one of them.
 urlquery-cli report search 'url.fqdn:example.com' --summary
 urlquery-cli report compare <earlier_report_id> <report_id> --summary
+urlquery-cli report diff <report_a> <sha256_a> <report_b> <sha256_b> --beautify
 
-# The host behind it, and other hosts on its IP address.
+# Where the same script was loaded, and what else is on the host's IP address.
+urlquery-cli report search 'javascript.script.sha256:<sha256>' --summary
 urlquery-cli host get example.com --summary
 urlquery-cli host list --ip <ip> --summary
 
-# Keep watching: record every new report that contacts the domain or its subdomains.
-urlquery-cli monitoring watchlist create "Case 1234" example.com
+# urlquery's verdict for a URL.
+urlquery-cli reputation lookup https://example.com/login --summary
+
+# Test a YARA rule against a report, then save it to scan new analyses.
+urlquery-cli yara test kit.yar <report_id> --summary
+urlquery-cli yara rule create <set_id> "Kit X" kit.yar
+
+# Record every new report that sees a threat's indicators.
+urlquery-cli monitoring watchlist create "Kit X" --file iocs.txt --summary
 ```
 
-## Output
-
-Every command prints the API's JSON data, so it can be piped to `jq`. Where a
-short table fits, `--summary` prints one instead:
-
-- `submit` and `submit status`
-- `report overview`, `compare`, `recent`, `related` and `search`
-- `reputation lookup`
-- `host get`, `list`, `search` and `relations`
-- `yara set list|get|create|update`, `yara rule list|get|create|update|stats|matches`, `yara validate` and `yara test`
-- `monitoring watchlist list|get|create|add|indicators|reports|stats|update` and `monitoring page list|get|create|update|runs|baseline`
-
-The full report, downloads, the reputation export and deletions have no
-summary. Cursor-paged lists print the next page's `--cursor` at the end of the
-summary.
-
-Errors go to standard error with the API's error code, for example
-`Error: 404 NOT_FOUND: the requested resource was not found`, and the exit
-status is 1. A `429` includes how long to wait.
-
-Report and monitor IDs are UUIDs; YARA rule set and rule IDs look like
-`01JZX3FRVZETBJ8SKCDKXBJSRR`. A submission has a queue ID, for `submit status`,
-and the report ID its report will have.
+Every command has `--help`. The
+[workflows](https://docs.urlquery.net/docs/cli/workflows) walk through complete
+investigations, and the
+[command reference](https://docs.urlquery.net/docs/cli/commands) lists every
+command and flag.
 
 ## Scripting
 
-- **Exit status** is 0 on success and 1 on any error, including a batch in
-  which some URL failed.
-- **JSON** on standard output is the API's `data`, unchanged; progress and
-  prompts go to standard error. For example, the IDs of the newest alerted
-  reports:
+- Standard output is the API's JSON; progress, prompts and errors go to
+  standard error.
 
   ```sh
   urlquery-cli report recent --scope alerted --limit 50 | jq -r '.items[].report_id'
   ```
 
-- **Deletes ask for confirmation** and fail when no one answers, so pass
-  `--yes` in scripts.
-- **`submit --wait`** exits 0 when the analysis ends, whether it is `done` or
-  `failed`: check `.status`. It exits 1 if `--wait-timeout` passes first.
-- **Batch submit** prints one JSON line per URL (NDJSON), see below.
+- The exit status is 0 on success and 1 on any error. Errors show the API's
+  code, such as `Error: 404 NOT_FOUND: …`, and a `429` says how long to wait.
+- Deletions ask for confirmation; pass `--yes` in scripts.
+- `submit --file urls.txt` (or `-` for standard input) submits a list and
+  prints one JSON line per URL, waiting out the submit quota when it is reached.
 
-## Commands
+See [Configuration and output](https://docs.urlquery.net/docs/cli/configuration)
+for paging, IDs and more.
 
-### Submissions
+## Using it from AI agents
 
-```sh
-urlquery-cli submit https://example.com
-urlquery-cli submit https://example.com --access private --tags phishing,kit --meta ticket=SOC-123
-urlquery-cli submit https://example.com --wait --summary   # wait until done or failed
-urlquery-cli submit status <queue_id> [--wait]
-```
+Coding agents that run shell commands, such as Claude Code, Codex or opencode,
+can investigate with `urlquery-cli` directly.
+[Using the CLI with AI agents](https://docs.urlquery.net/docs/cli/ai-agents)
+has instructions to give your agent and permission settings that let it read
+freely but ask before it submits or changes anything. For assistants without a
+shell, use urlquery's [MCP server](https://docs.urlquery.net/docs/mcp/getting-started).
 
-Other submission flags: `--useragent`, `--device-type` (desktop, mobile,
-tablet), `--run-time` and `--sanitize-url`. Metadata is visible only to you and
-your team. A submission is never retried.
+## Documentation
 
-#### Batch submit
+| Page | What's in it |
+|---|---|
+| [Overview](https://docs.urlquery.net/docs/cli/overview) | How the CLI works, install and setup. |
+| [Configuration and output](https://docs.urlquery.net/docs/cli/configuration) | Settings, JSON and summaries, paging, errors and scripting. |
+| [Workflows](https://docs.urlquery.net/docs/cli/workflows) | Triage, pivoting, comparing scans, YARA, monitoring, batches and blocklists. |
+| [AI agents](https://docs.urlquery.net/docs/cli/ai-agents) | Rules, instructions and permissions for agents. |
+| [Command reference](https://docs.urlquery.net/docs/cli/commands) | Every command and flag, with its API route and quota. |
+| [Troubleshooting](https://docs.urlquery.net/docs/cli/troubleshooting) | Common errors and what they mean. |
+| [Search syntax](https://docs.urlquery.net/docs/concepts/search-syntax) | Fields and operators for `report search`. |
 
-```sh
-urlquery-cli submit --file urls.txt --tags campaign_42 --summary
-cat urls.txt | urlquery-cli submit - --parallel 4 > submissions.ndjson
-```
-
-- One URL per line; blank lines, `#` comments and repeats are skipped. The
-  other submission flags apply to every URL.
-- Each URL prints as one JSON line, `{"input": ..., "submission": {...}}` or
-  `{"input": ..., "error": {"http_code", "error", "message"}}`, in the order
-  they finish; `--summary` prints a table instead. Progress goes to standard
-  error.
-- `--parallel` (1-8, default 1) submits several at once.
-- When the submit quota is reached (`429`, or `503 RATE_LIMIT_UNAVAILABLE`),
-  the batch waits for `Retry-After` and submits that URL again. The gateway
-  answers these before anything is queued, so no URL is queued twice. If the
-  quota frees up only after `--max-quota-wait` (default 5m), the batch stops
-  and the remaining URLs are reported as not submitted.
-- Any other failure is reported and never retried, since the URL may have been
-  queued.
-- `--wait` follows each URL until its analysis ends.
-- The command exits with status 1 if any URL failed.
-
-### Reports
-
-```sh
-urlquery-cli report get <report_id>                  # full report
-urlquery-cli report overview <report_id> --summary
-urlquery-cli report compare <report_a> <report_b> --summary  # what changed from A to B
-urlquery-cli report diff <report_a> <sha256_a> <report_b> <sha256_b> --beautify  # lines of a changed resource
-urlquery-cli report screenshot <report_id>           # saves <report_id>.png
-urlquery-cli report resource <report_id> <sha256>    # saves <sha256>.bin
-urlquery-cli report delete <report_id>               # your own reports; asks first
-urlquery-cli report recent --scope alerted --summary # all, user, team or alerted
-urlquery-cli report related domain example.com       # ip, asn or domain
-urlquery-cli report search 'url.domain:example.com' --limit 50 --offset 50
-```
-
-Search uses urlquery's [search syntax](https://docs.urlquery.net/docs/concepts/search-syntax),
-with field names from the report, for example:
-
-```sh
-urlquery-cli report search 'tags:phishing AND url.tld:xyz' --summary
-urlquery-cli report search 'final.title:"Sign in" AND date:[2026-11-01 TO 2026-11-28]'
-urlquery-cli report search 'http.response.data.sha256:<sha256>' --summary   # a response body
-urlquery-cli report search 'javascript.script.sha256:<sha256>' --summary   # a script
-urlquery-cli report search 'submit.tags:case_1234' --summary
-```
-
-Search covers the last year. A page can hold fewer reports than `--limit`, and
-fewer than `page.total_hits` suggests, when a matching report was removed or
-changed access since it was indexed; keep paging with `--offset`.
-
-Downloads go to the output directory, or to `--file` (`-` for standard
-output). Resources come from analyzed sites and may be malicious, so they are
-saved without a usable extension.
-
-### Reputation
-
-```sh
-urlquery-cli reputation lookup https://example.com/login --summary
-urlquery-cli reputation export --timeframe 7d --type url --file indicators.ndjson
-```
-
-The export needs the `reputation_export` capability. An export without its
-final completion record is incomplete.
-
-### Hosts
-
-```sh
-urlquery-cli host get example.com
-urlquery-cli host list --cookie _ga --secure true --summary   # exactly one pivot
-urlquery-cli host search --first-seen-after 2026-11-01T00:00:00Z --summary
-urlquery-cli host relations example.com --direction outgoing
-urlquery-cli host relations --source example.com --type redirects_to
-```
-
-`host list` pivots are `--domain`, `--ip`, `--asn`, `--country`,
-`--technology`, `--certificate`, `--cookie`, `--header` and `--mime`. Every
-documented filter of `GET /public/v2/hosts/search` is a flag (see
-`urlquery-cli host search --help`).
-
-`host get` takes a host name, or an IP address that pages were loaded from
-directly. For the hosts on an IP, use `host list --ip`.
-
-### YARA
-
-```sh
-urlquery-cli yara set list --summary
-urlquery-cli yara set create "Phishing kits" --visibility team
-urlquery-cli yara rule create <set_id> "Kit loader" kit.yar
-urlquery-cli yara rule update <rule_id> --file kit.yar
-urlquery-cli yara rule update <rule_id> --enabled=false
-urlquery-cli yara rule get <rule_id> --source
-urlquery-cli yara rule stats <rule_id> --days 30 --summary  # totals, severities, top rules, per day
-urlquery-cli yara rule matches <rule_id> --days 7 --summary
-urlquery-cli yara validate kit.yar --summary
-urlquery-cli yara test kit.yar <report_id> --summary
-```
-
-`update` keeps every field you do not give. New rules are always enabled; switch
-one off with `rule update --enabled=false`. Sources can be read from standard
-input with `-`. `yara test` lists each match's kind (`dom`, `script` or
-`response`), the rules that matched, and the resource's SHA-256 and URL.
-
-### Monitoring
-
-Watchlists record every new report that observes one of their indicators; page
-monitors rescan a URL on a schedule and compare it with a baseline report.
-
-```sh
-urlquery-cli monitoring watchlist create "Kit X" evil.example 203.0.113.7 '*/gate.php'
-urlquery-cli monitoring watchlist add <watchlist_id> --file iocs.txt --summary
-feed-export | urlquery-cli monitoring watchlist add <watchlist_id> --file - --summary
-urlquery-cli monitoring watchlist indicators <watchlist_id> --summary
-urlquery-cli monitoring watchlist remove <watchlist_id> domain evil.example
-urlquery-cli monitoring watchlist reports <watchlist_id> --limit 50 --summary
-urlquery-cli monitoring watchlist stats <watchlist_id> --days 7 --summary
-urlquery-cli monitoring watchlist update <watchlist_id> --enabled=false
-urlquery-cli monitoring page create <report_id> --interval daily --ignore 'https://www.google-analytics.com/*'
-urlquery-cli monitoring page runs <monitor_id> --summary
-urlquery-cli monitoring page baseline <monitor_id> <report_id>
-urlquery-cli monitoring page update <monitor_id> --enabled=false
-```
-
-Indicators are given as arguments or in a file of whitespace-separated values
-(`--file`, `-` for standard input) and sent 500 at a time; the output lists
-the values that were added and those skipped, with why. Indicators are
-SHA256 hashes, IPs, domains, FQDNs, URLs, or URL patterns with `*`, and may be
-defanged. Page monitor `update` keeps every flag you do not give; a list flag
-replaces the list, and an empty one (`--ignore ''`) clears it. `--ignore` takes
-URLs that name a host, with `*` for any text, such as
-`https://www.google-analytics.com/*`; `--only` takes exact URLs. `delete` asks
-for confirmation unless `--yes` is given.
-
-Every scan of a page monitor is a submission on your account: its first scan
-runs within a minute of `page create`, so choose the URL and `--interval` with
-that in mind. A watchlist matches only reports analyzed after its indicators
-were added; search the past with `report search`.
-
-## Issues and contributing
+## Contributing
 
 Report bugs and ask for features in the
 [issues](https://github.com/urlquery/urlquery-cli/issues). Pull requests are
-welcome; this repository is published from urlquery's main repository, so an
+welcome: this repository is published from urlquery's main repository, so an
 accepted change is applied there and arrives here with the next release. For
 other questions, write to [contact@urlquery.net](mailto:contact@urlquery.net).
 
-## Development
+To build and test:
 
 ```sh
 go test ./...
 go build
 ```
 
-`internal/api` is the CLI's client for the v2 API; its models hold only the
-fields the summaries print, so the JSON output is always the API's data
-unchanged. `internal/diff` and `internal/jsbeautifier` make `report diff` match
-the diffs on urlquery.net. The `testdata` fixtures come from urlquery's own
-report types and code, and are updated with them.
-
-Releases are built by GoReleaser when a `v*` tag is pushed.
+`internal/api` is the client for the v2 API; its models hold only the fields
+the summaries print, so the JSON output stays the API's data. `internal/diff`
+and `internal/jsbeautifier` make `report diff` match the diffs on urlquery.net,
+and their `testdata` comes from urlquery's own code. Releases are built by
+GoReleaser when a `v*` tag is pushed.
 
 ## License
 
-MIT © [urlquery.net](https://urlquery.net), see [LICENSE](LICENSE). `internal/jsbeautifier` is a modified copy of
+MIT © [urlquery.net](https://urlquery.net), see [LICENSE](LICENSE).
+`internal/jsbeautifier` is a modified copy of
 [jsbeautifier-go](https://github.com/ditashi/jsbeautifier-go), also MIT.

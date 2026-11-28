@@ -230,8 +230,8 @@ func init() {
 	hostGetCmd.Flags().Int("limit", 0, "entries per fact list (default from the API)")
 
 	listUsage := map[string]string{
-		"include_apex": "with --domain: true to include the registrable domain itself",
-		"same_site":    "with --cookie: Strict, Lax or None",
+		"include_apex": "with --domain: false to leave out the registrable domain itself (default true)",
+		"same_site":    "with --cookie: strict, lax, none or unspecified",
 		"path":         "with --cookie: cookie path",
 	}
 	for _, pivot := range api.HostPivots {

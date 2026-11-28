@@ -560,8 +560,8 @@ func init() {
 	addListFlags(watchlistReportsCmd)
 
 	for _, cmd := range []*cobra.Command{pageMonitorCreateCmd, pageMonitorUpdateCmd} {
-		cmd.Flags().String("name", "", "name (default the report's title)")
-		cmd.Flags().String("interval", "", "hourly, 6h, daily or weekly (default daily)")
+		cmd.Flags().String("name", "", "name (a new monitor: the report's title)")
+		cmd.Flags().String("interval", "", "hourly, 6h, daily or weekly (a new monitor: daily)")
 		cmd.Flags().String("access", "", "access of the scans' reports: public, restricted or private")
 		cmd.Flags().String("scope", "", "site compares the site's resources, all every resource")
 		cmd.Flags().StringSlice("checks", nil, "page checks: redirect, http_status, new_hosts, certificate, new_detections")

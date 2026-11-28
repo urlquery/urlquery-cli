@@ -33,7 +33,9 @@ Output is the API's JSON data. Commands with a natural table, such as lists,
 also take --summary.
 
 Settings come from flags, then URLQUERY_* environment variables, then
-~/.urlquery-cli.yaml (see 'urlquery-cli config').`,
+~/.urlquery-cli.yaml (see 'urlquery-cli config').
+
+Documentation: https://docs.urlquery.net/docs/cli/overview`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
