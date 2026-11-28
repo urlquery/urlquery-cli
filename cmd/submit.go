@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -130,44 +132,89 @@ func submissionRequest(cmd *cobra.Command, url string) (api.SubmissionRequest, e
 }
 
 // showSubmission prints a submission, first waiting for it to finish with
-// --wait.
+// --wait. When the wait fails, it prints the last state it saw, with the
+// queue and report IDs, and then returns the error.
 func showSubmission(cmd *cobra.Command, c *api.Client, data json.RawMessage) error {
+	var waitErr error
 	if wait, _ := cmd.Flags().GetBool("wait"); wait {
 		timeout, _ := cmd.Flags().GetDuration("wait-timeout")
-		var err error
-		if data, err = waitForSubmission(cmd.Context(), c, data, timeout); err != nil {
-			return err
+		var waited json.RawMessage
+		waited, waitErr = waitForSubmission(cmd.Context(), c, data, timeout)
+		if waited != nil {
+			data = waited
 		}
 	}
-	return show(cmd, data, func(w *tabwriter.Writer, s api.Submission) {
+	err := show(cmd, data, func(w *tabwriter.Writer, s api.Submission) {
 		fmt.Fprintln(w, "QUEUE ID\tSTATUS\tREPORT ID\tACCESS\tURL")
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.QueueID, s.Status, s.ReportID, s.Access, s.URL.Addr)
 	})
+	return cmp.Or(waitErr, err)
 }
 
-// waitForSubmission polls until the submission is done or failed.
+// pollInterval is how often --wait checks a submission's status.
+var pollInterval = 5 * time.Second
+
+// waitForSubmission polls until the submission is done or failed. Checking
+// the status changes nothing, so a check that fails for a reason that can
+// pass, such as a quota answer, a server error or a network failure, is
+// repeated; the wait as a whole is bounded by timeout. When the wait times out
+// or a check fails for good, it returns the last state it saw with the error,
+// so the caller keeps the queue and report IDs.
 func waitForSubmission(ctx context.Context, c *api.Client, data json.RawMessage, timeout time.Duration) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	var s api.Submission
+	if err := api.Decode(data, &s); err != nil {
+		return nil, err
+	}
+	delay := pollInterval
 	for {
-		var s api.Submission
-		if err := api.Decode(data, &s); err != nil {
-			return nil, err
-		}
 		if s.Status == api.StatusDone || s.Status == api.StatusFailed {
 			return data, nil
 		}
-		fmt.Fprintf(os.Stderr, "%s: %s\n", s.QueueID, s.Status)
+		if delay == pollInterval {
+			fmt.Fprintf(stderr, "%s: %s\n", s.QueueID, s.Status)
+		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("submission %s is still %s: %w", s.QueueID, s.Status, ctx.Err())
-		case <-time.After(5 * time.Second):
+			return data, fmt.Errorf("submission %s is still %s: %w", s.QueueID, s.Status, ctx.Err())
+		case <-time.After(delay):
 		}
-		var err error
-		if data, err = c.Submission(ctx, s.QueueID); err != nil {
-			return nil, err
+		next, err := c.Submission(ctx, s.QueueID)
+		if err == nil {
+			var state api.Submission
+			if err = api.Decode(next, &state); err == nil {
+				data, s, delay = next, state, pollInterval
+				continue
+			}
 		}
+		if ctx.Err() != nil {
+			return data, fmt.Errorf("submission %s is still %s: %w", s.QueueID, s.Status, ctx.Err())
+		}
+		retry, ok := pollRetry(err)
+		if !ok {
+			return data, err
+		}
+		fmt.Fprintf(stderr, "%s: checking the status failed (%v); retrying in %s\n", s.QueueID, err, retry)
+		delay = retry
 	}
+}
+
+// pollRetry says whether a failed status check can be repeated, and after
+// how long: quota answers after their Retry-After, as for submissions, and
+// server errors, network failures and unreadable answers after the poll
+// interval. Other answers, such as 404 or an invalid key, can't pass.
+func pollRetry(err error) (time.Duration, bool) {
+	var apiErr *api.APIError
+	switch {
+	case !errors.As(err, &apiErr):
+		return pollInterval, true
+	case quotaRetryable(apiErr):
+		return retryDelay(apiErr), true
+	case apiErr.StatusCode >= 500:
+		return pollInterval, true
+	}
+	return 0, false
 }
 
 func addWaitFlags(cmd *cobra.Command) {

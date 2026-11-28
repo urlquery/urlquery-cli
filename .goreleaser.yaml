@@ -25,3 +25,28 @@ checksum:
 changelog:
   use: github
   sort: asc
+
+# A cask in the urlquery/homebrew-tap repository, for
+# brew install --cask urlquery/tap/urlquery-cli on macOS and Linux (amd64 and
+# arm64). HOMEBREW_TAP_GITHUB_TOKEN may write to that repository only.
+homebrew_casks:
+  - name: urlquery-cli
+    binaries: [urlquery-cli]
+    homepage: https://docs.urlquery.net/docs/cli/overview
+    description: Command-line client for urlquery, which analyzes URLs in an isolated browser
+    license: MIT
+    repository:
+      owner: urlquery
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Casks
+    commit_msg_template: "urlquery-cli {{ .Tag }}"
+    hooks:
+      post:
+        # The binaries are not signed by Apple; without this, macOS blocks
+        # the first run of a downloaded binary. Linux needs nothing.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/urlquery-cli"]
+          end

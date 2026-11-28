@@ -57,7 +57,7 @@ var configShowCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		path, _ := configPath()
-		fmt.Println("Config file:", path)
+		fmt.Fprintln(stdout, "Config file:", path)
 		keys := make([]string, 0, len(configKeys))
 		for key := range configKeys {
 			keys = append(keys, key)
@@ -68,7 +68,7 @@ var configShowCmd = &cobra.Command{
 			if key == "apikey" && len(value) > 8 {
 				value = value[:4] + strings.Repeat("*", len(value)-8) + value[len(value)-4:]
 			}
-			fmt.Printf("  %-12s %s\n", key, value)
+			fmt.Fprintf(stdout, "  %-12s %s\n", key, value)
 		}
 	},
 }
@@ -135,7 +135,7 @@ func updateConfig(change func(map[string]string), done string) error {
 	if err := os.Chmod(path, 0o600); err != nil {
 		return err
 	}
-	fmt.Println(done, "in", path)
+	fmt.Fprintln(stdout, done, "in", path)
 	return nil
 }
 

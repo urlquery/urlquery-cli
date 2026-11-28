@@ -255,7 +255,7 @@ var watchlistRemoveCmd = &cobra.Command{
 		if err := c.RemoveWatchlistIndicator(cmd.Context(), args[0], args[1], args[2]); err != nil {
 			return err
 		}
-		fmt.Println("Removed", args[1], args[2])
+		fmt.Fprintln(stdout, "Removed", args[1], args[2])
 		return nil
 	},
 }
@@ -360,7 +360,7 @@ var watchlistDeleteCmd = &cobra.Command{
 		if err := c.DeleteWatchlist(cmd.Context(), args[0]); err != nil {
 			return err
 		}
-		fmt.Println("Deleted", args[0])
+		fmt.Fprintln(stdout, "Deleted", args[0])
 		return nil
 	},
 }
@@ -505,7 +505,7 @@ var pageMonitorDeleteCmd = &cobra.Command{
 		if err := c.DeletePageMonitor(cmd.Context(), args[0]); err != nil {
 			return err
 		}
-		fmt.Println("Deleted", args[0])
+		fmt.Fprintln(stdout, "Deleted", args[0])
 		return nil
 	},
 }

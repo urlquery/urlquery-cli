@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,7 +95,7 @@ func submitBatch(cmd *cobra.Command, c *api.Client, urls []string) error {
 		stopped  error // set when the quota will not allow more submissions
 		jobs     = make(chan string)
 		wg       sync.WaitGroup
-		table    = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		table    = tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 		useTable = summary(cmd)
 	)
 	if useTable {
@@ -111,7 +110,7 @@ func submitBatch(cmd *cobra.Command, c *api.Client, urls []string) error {
 			failed++
 			status = "error: " + result.Error.String()
 		}
-		fmt.Fprintf(os.Stderr, "[%d/%d] %s %s\n", done, len(urls), result.Input, status)
+		fmt.Fprintf(stderr, "[%d/%d] %s %s\n", done, len(urls), result.Input, status)
 		if useTable {
 			var s api.Submission
 			_ = json.Unmarshal(result.Submission, &s)
@@ -119,11 +118,11 @@ func submitBatch(cmd *cobra.Command, c *api.Client, urls []string) error {
 			if result.Error != nil {
 				message = result.Error.String()
 			}
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", short(result.Input, 60), s.Status, s.QueueID, s.ReportID, message)
+			fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", cell(short(result.Input, 60)), cell(s.Status), cell(s.QueueID), cell(s.ReportID), cell(message))
 			return
 		}
 		line, _ := json.Marshal(result)
-		fmt.Println(string(line))
+		fmt.Fprintln(stdout, string(line))
 	}
 
 	for range parallel {
@@ -150,7 +149,13 @@ func submitBatch(cmd *cobra.Command, c *api.Client, urls []string) error {
 					mu.Unlock()
 				}
 				if err == nil && wait {
-					data, err = waitForSubmission(ctx, c, data, waitTimeout)
+					// The URL is queued: keep its submission whatever the wait
+					// does, updated to the last state the wait saw.
+					waited, waitErr := waitForSubmission(ctx, c, data, waitTimeout)
+					if waited != nil {
+						data = waited
+					}
+					err = waitErr
 				}
 				if err != nil {
 					result.Error = newBatchError(err)
@@ -197,7 +202,7 @@ func submitWithQuota(ctx context.Context, c *api.Client, request api.SubmissionR
 		if delay > maxWait {
 			return nil, &quotaExhausted{retryAfter: delay}
 		}
-		fmt.Fprintf(os.Stderr, "quota reached; waiting %s\n", delay)
+		fmt.Fprintf(stderr, "quota reached; waiting %s\n", delay)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()

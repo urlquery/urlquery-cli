@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -126,11 +127,12 @@ response, from report A, the earlier, to report B. Take the hashes from
 		var texts [2]string
 		for i, side := range [][2]string{{args[0], args[1]}, {args[2], args[3]}} {
 			var buf bytes.Buffer
-			if err := c.Resource(cmd.Context(), side[0], side[1], &limitWriter{w: &buf, n: maxDiffBytes}); err != nil {
+			err := c.Resource(cmd.Context(), side[0], side[1], &limitWriter{w: &buf, n: maxDiffBytes})
+			if err != nil && !errors.Is(err, errTooLarge) {
 				return err
 			}
-			if buf.Len() >= maxDiffBytes || !utf8.Valid(buf.Bytes()) || bytes.IndexByte(buf.Bytes(), 0) >= 0 {
-				return fmt.Errorf("resource %s in report %s is not text under 5 MiB, so it cannot be diffed", side[1], side[0])
+			if err != nil || !utf8.Valid(buf.Bytes()) || bytes.IndexByte(buf.Bytes(), 0) >= 0 {
+				return fmt.Errorf("resource %s in report %s is not text of at most 5 MiB, so it cannot be diffed", side[1], side[0])
 			}
 			texts[i] = buf.String()
 			if beautify, _ := cmd.Flags().GetBool("beautify"); beautify {
@@ -144,37 +146,39 @@ response, from report A, the earlier, to report B. Take the hashes from
 		case d.TooLarge:
 			return fmt.Errorf("a resource has more than %d lines, too many to diff", diff.MaxInputLines)
 		case d.Same():
-			fmt.Println("No differing lines.")
+			fmt.Fprintln(stdout, "No differing lines.")
 			return nil
 		}
-		fmt.Printf("+%d −%d lines\n%s", d.Added, d.Removed, d.Unified())
+		fmt.Fprintf(stdout, "+%d −%d lines\n%s", d.Added, d.Removed, d.Unified())
 		if d.Truncated {
-			fmt.Printf("… more than %d diff lines; the rest is left out\n", diff.MaxShownLines)
+			fmt.Fprintf(stdout, "… more than %d diff lines; the rest is left out\n", diff.MaxShownLines)
 		}
 		return nil
 	},
 }
 
-// limitWriter keeps at most n bytes and one more, so a reader can tell the
-// content was longer.
+// errTooLarge is a limitWriter that is full.
+var errTooLarge = errors.New("larger than the limit")
+
+// limitWriter passes on at most n bytes. A write that does not fit fails
+// with errTooLarge, which stops the download writing to it.
 type limitWriter struct {
 	w io.Writer
 	n int
 }
 
 func (l *limitWriter) Write(p []byte) (int, error) {
-	if l.n <= 0 {
-		return len(p), nil
+	if len(p) <= l.n {
+		n, err := l.w.Write(p)
+		l.n -= n
+		return n, err
 	}
-	keep := p
-	if len(keep) > l.n+1 {
-		keep = keep[:l.n+1]
+	n, err := l.w.Write(p[:l.n])
+	l.n -= n
+	if err == nil {
+		err = errTooLarge
 	}
-	if _, err := l.w.Write(keep); err != nil {
-		return 0, err
-	}
-	l.n -= len(keep)
-	return len(p), nil
+	return n, err
 }
 
 var reportScreenshotCmd = &cobra.Command{
@@ -252,14 +256,14 @@ var reportDeleteCmd = &cobra.Command{
 		if err := c.DeleteReport(cmd.Context(), args[0]); err != nil {
 			return err
 		}
-		fmt.Println("Deleted", args[0])
+		fmt.Fprintln(stdout, "Deleted", args[0])
 		return nil
 	},
 }
 
 // confirm asks a yes/no question on the terminal.
 func confirm(question string) bool {
-	fmt.Fprint(os.Stderr, question+" [y/N] ")
+	fmt.Fprint(stderr, question+" [y/N] ")
 	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes"

@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"text/tabwriter"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -57,11 +59,15 @@ func init() {
 // cancels the request in flight.
 func Execute(version string) {
 	rootCmd.Version = version
+	flush := guardTerminals()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	err := rootCmd.ExecuteContext(ctx)
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+		fmt.Fprintln(stderr, "Error:", err)
+	}
+	flush()
+	if err != nil {
 		os.Exit(1)
 	}
 }
@@ -99,7 +105,7 @@ func client() (*api.Client, error) {
 	if key == "" {
 		return nil, errors.New("an API key is required: run 'urlquery-cli config set apikey <key>', set URLQUERY_APIKEY, or pass --apikey")
 	}
-	return api.New(key, api.BaseURL(viper.GetString("base_url"))), nil
+	return api.New(key, api.BaseURL(viper.GetString("base_url")), api.Version(rootCmd.Version)), nil
 }
 
 // addSummary gives commands the --summary flag.
@@ -121,7 +127,7 @@ func printJSON(data json.RawMessage) error {
 		return fmt.Errorf("%w: %v", api.ErrInvalidResponse, err)
 	}
 	out.WriteByte('\n')
-	_, err := out.WriteTo(os.Stdout)
+	_, err := out.WriteTo(stdout)
 	return err
 }
 
@@ -135,7 +141,9 @@ func show[T any](cmd *cobra.Command, data json.RawMessage, print func(*tabwriter
 	if err := api.Decode(data, &model); err != nil {
 		return err
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	// Report values become table cells; see cell.
+	cleanStrings(reflect.ValueOf(&model))
+	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	print(w, model)
 	return w.Flush()
 }
@@ -153,7 +161,7 @@ func outputFile(file, name string) string {
 // removed again when the download fails.
 func save(path string, download func(io.Writer) error) error {
 	if path == "-" {
-		return download(os.Stdout)
+		return download(stdout)
 	}
 	if dir := filepath.Dir(path); dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -172,7 +180,7 @@ func save(path string, download func(io.Writer) error) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "Saved", path)
+	fmt.Fprintln(stderr, "Saved", path)
 	return nil
 }
 
@@ -191,12 +199,15 @@ func readSource(path string) (string, error) {
 	return string(data), nil
 }
 
-// short trims a value for a table column.
+// short trims a value for a table column to at most max characters, ending
+// in "…" when it was cut.
 func short(value string, max int) string {
-	if len(value) <= max {
+	if utf8.RuneCountInString(value) <= max {
 		return value
 	}
-	return value[:max-1] + "…"
+	// Cut whole characters, so an IDN host or a non-ASCII title is never
+	// split inside a character.
+	return string([]rune(value)[:max-1]) + "…"
 }
 
 // timestamp shortens an RFC 3339 time to "2006-01-02 15:04:05" (UTC as sent).

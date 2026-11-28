@@ -18,7 +18,7 @@ import (
 
 const (
 	DefaultBaseURL   = "https://api.urlquery.net"
-	DefaultUserAgent = "urlquery-cli/0.1 (+https://urlquery.net)"
+	DefaultUserAgent = "urlquery-cli/dev (+https://urlquery.net)"
 
 	apiPrefix = "/public/v2"
 
@@ -42,6 +42,17 @@ func BaseURL(base string) Option {
 	return func(c *Client) {
 		if base != "" {
 			c.baseURL = strings.TrimRight(base, "/")
+		}
+	}
+}
+
+// Version sets the CLI version the User-Agent reports, such as
+// "urlquery-cli/0.8.2 (+https://urlquery.net)", so the API can tell releases
+// apart. A leading "v", as "go install" builds have, is dropped.
+func Version(version string) Option {
+	return func(c *Client) {
+		if version = strings.TrimPrefix(version, "v"); version != "" {
+			c.userAgent = "urlquery-cli/" + version + " (+https://urlquery.net)"
 		}
 	}
 }

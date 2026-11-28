@@ -3,6 +3,7 @@ package cmd
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 )
@@ -35,5 +36,25 @@ func TestHostSearchFlags(t *testing.T) {
 	}
 	if query := queryFromFlags(hostSearchCmd, hostSearchParams); query.Encode() != "incoming_relation_type=redirects_to" {
 		t.Fatalf("query %s", query.Encode())
+	}
+}
+
+// Table columns are cut by character, never inside one.
+func TestShortCutsCharacters(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		max   int
+		want  string
+	}{
+		{"bücher.example/løgin", 8, "bücher.…"},
+		{"Вход в систему", 6, "Вход …"},
+		{"日本語のタイトル", 4, "日本語…"},
+		{"short", 8, "short"},
+		{"exactly8", 8, "exactly8"},
+	} {
+		got := short(test.value, test.max)
+		if got != test.want || !utf8.ValidString(got) {
+			t.Errorf("short(%q, %d) = %q, want %q", test.value, test.max, got, test.want)
+		}
 	}
 }

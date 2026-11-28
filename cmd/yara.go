@@ -181,7 +181,7 @@ var yaraSetDeleteCmd = &cobra.Command{
 		if err := c.DeleteYARASet(cmd.Context(), args[0]); err != nil {
 			return err
 		}
-		fmt.Println("Deleted", args[0])
+		fmt.Fprintln(stdout, "Deleted", args[0])
 		return nil
 	},
 }
@@ -223,9 +223,9 @@ var yaraRuleGetCmd = &cobra.Command{
 			if err := api.Decode(data, &rule); err != nil {
 				return err
 			}
-			fmt.Print(rule.Content)
+			fmt.Fprint(stdout, rule.Content)
 			if !strings.HasSuffix(rule.Content, "\n") {
-				fmt.Println()
+				fmt.Fprintln(stdout)
 			}
 			return nil
 		}
@@ -337,7 +337,7 @@ var yaraRuleDeleteCmd = &cobra.Command{
 		if err := c.DeleteYARARule(cmd.Context(), args[0]); err != nil {
 			return err
 		}
-		fmt.Println("Deleted", args[0])
+		fmt.Fprintln(stdout, "Deleted", args[0])
 		return nil
 	},
 }

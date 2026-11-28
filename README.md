@@ -27,17 +27,31 @@ Output is the API's JSON, ready for `jq`, or a short table with `--summary`.
 
 ## Install
 
-Download the archive for your platform (Linux, macOS or Windows, amd64 or
+On macOS or Linux, with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask urlquery/tap/urlquery-cli
+```
+
+Or download the archive for your platform (Linux, macOS or Windows, amd64 or
 arm64) from the [releases](https://github.com/urlquery/urlquery-cli/releases),
 check it, and put `urlquery-cli` on your `PATH`:
 
 ```sh
-VERSION=0.8.1
+VERSION=$(curl -s https://api.github.com/repos/urlquery/urlquery-cli/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
 curl -LO https://github.com/urlquery/urlquery-cli/releases/download/v${VERSION}/urlquery-cli_${VERSION}_linux_amd64.tar.gz
 curl -LO https://github.com/urlquery/urlquery-cli/releases/download/v${VERSION}/checksums.txt
 sha256sum --ignore-missing -c checksums.txt
 tar xzf urlquery-cli_${VERSION}_linux_amd64.tar.gz urlquery-cli
 sudo install urlquery-cli /usr/local/bin/
+```
+
+Releases from v0.8.3 also have a signed build provenance attestation, proof
+that the archive was built from this repository by its release workflow.
+Check it with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify urlquery-cli_${VERSION}_linux_amd64.tar.gz --repo urlquery/urlquery-cli
 ```
 
 Or build it with Go 1.25 or later:
@@ -121,6 +135,9 @@ command and flag.
 - The exit status is 0 on success and 1 on any error. Errors show the API's
   code, such as `Error: 404 NOT_FOUND: …`, and a `429` says how long to wait.
 - Deletions ask for confirmation; pass `--yes` in scripts.
+- Report content comes from hostile pages. On a terminal, control characters
+  and escape sequences in it are shown escaped (`\x1b`); output to a pipe or a
+  file is the exact data.
 - `submit --file urls.txt` (or `-` for standard input) submits a list and
   prints one JSON line per URL, waiting out the submit quota when it is reached.
 

@@ -75,3 +75,24 @@ func TestDownload(t *testing.T) {
 		t.Fatalf("missing resource: %v", err)
 	}
 }
+
+// The User-Agent carries the CLI's version, the same for release builds and
+// "go install" builds, so the API can count versions.
+func TestUserAgentVersion(t *testing.T) {
+	for version, want := range map[string]string{
+		"0.8.2":  "urlquery-cli/0.8.2 (+https://urlquery.net)",
+		"v0.8.2": "urlquery-cli/0.8.2 (+https://urlquery.net)",
+		"":       DefaultUserAgent,
+	} {
+		var got string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("User-Agent")
+			w.Write([]byte(`{"success":true,"data":{}}`))
+		}))
+		c := New("key", BaseURL(server.URL), Version(version))
+		if _, err := c.ReportOverview(t.Context(), "id"); err != nil || got != want {
+			t.Errorf("version %q: User-Agent %q, want %q (err %v)", version, got, want, err)
+		}
+		server.Close()
+	}
+}
