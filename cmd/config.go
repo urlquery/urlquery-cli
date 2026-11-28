@@ -1,169 +1,137 @@
 package cmd
 
 import (
-	"bytes"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v2"
 )
 
-var configCmd = &cobra.Command{
-	Use:   "config",
-	Short: "View or edit CLI config (e.g., API key, default output)",
-	Long: `Manage default settings used by urlquery-cli
-
-Configuration values are stored in a YAML file located at ~/.urlquery-cli.yaml
-This includes settings like the API key and default output directory.
-
-Use 'urlquery-cli config show' to view current settings, and 'urlquery-cli config set <key> <value>' to update them.
-
-Available keys:
-  - apikey       Your urlquery API key
-  - output       Default directory to save downloaded reports or files
-  - useragent    Default useragent to use for submissions
-  - access       Set default access for submitted URL (public, restricted, private)
-
-Examples:
-  urlquery-cli config show
-  urlquery-cli config set apikey abc123
-  urlquery-cli config set output ./downloads
-  urlquery-cli config set access public
-
-  urlquery-cli config unset access
-  urlquery-cli config unset apikey
-`,
+// configKeys are the settings the config file may hold, with their meaning.
+var configKeys = map[string]string{
+	"apikey":      "your urlquery API key",
+	"base_url":    "API address, for example https://api.urlquery.net",
+	"output":      "directory for downloaded files",
+	"access":      "default submission access: public, restricted or private",
+	"useragent":   "default submission User-Agent",
+	"device_type": "default submission device: desktop, mobile or tablet",
 }
 
-// Show command (config show)
+var configValues = map[string][]string{
+	"access":      {"public", "restricted", "private"},
+	"device_type": {"desktop", "mobile", "tablet"},
+}
+
+var configCmd = &cobra.Command{
+	Use:   "config",
+	Short: "Show or change saved settings",
+	Long: `Show or change the settings saved in ~/.urlquery-cli.yaml.
+
+Keys:
+` + configKeyHelp() + `
+Environment variables override the file: URLQUERY_APIKEY, URLQUERY_BASE_URL,
+URLQUERY_OUTPUT, URLQUERY_ACCESS, URLQUERY_USERAGENT, URLQUERY_DEVICE_TYPE.`,
+}
+
+func configKeyHelp() string {
+	keys := make([]string, 0, len(configKeys))
+	for key := range configKeys {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, key := range keys {
+		fmt.Fprintf(&b, "  %-12s %s\n", key, configKeys[key])
+	}
+	return b.String()
+}
+
 var configShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "Show current configuration",
+	Short: "Show the settings in effect (the API key is masked)",
+	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Println("Current Configuration:")
-		for _, key := range viper.AllKeys() {
-			fmt.Printf("  %s: %v\n", key, viper.Get(key))
+		path, _ := configPath()
+		fmt.Println("Config file:", path)
+		keys := make([]string, 0, len(configKeys))
+		for key := range configKeys {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			value := viper.GetString(key)
+			if key == "apikey" && len(value) > 8 {
+				value = value[:4] + strings.Repeat("*", len(value)-8) + value[len(value)-4:]
+			}
+			fmt.Printf("  %-12s %s\n", key, value)
 		}
 	},
 }
 
-var allowedConfigKeys = map[string]bool{
-	"apikey":    true,
-	"output":    true,
-	"access":    true,
-	"useragent": true,
-}
-
-var allowedAccessValues = map[string]bool{
-	"public":     true,
-	"restricted": true,
-	"private":    true,
-}
-
-// Set command (config set <key> <value>)
 var configSetCmd = &cobra.Command{
 	Use:   "set <key> <value>",
-	Short: "Set a configuration value",
-	Long: `Set a configuration value for urlquery-cli.
-
-Configuration settings are saved in ~/.urlquery-cli.yaml and are used as defaults
-for CLI operations like URL submissions and result downloads.
-
-Available keys:
-  - apikey       Your urlquery API key
-  - output       Default directory to save downloaded reports or files
-  - useragent    Default User-Agent string for URL submissions
-  - access       Default visibility for submitted URLs: public, restricted, or private
-
-Examples:
-  urlquery-cli config set apikey abc123
-  urlquery-cli config set output ./downloads
-  urlquery-cli config set useragent "curl/7.81.0"
-  urlquery-cli config set access restricted`,
+	Short: "Save a setting",
+	Example: `  urlquery-cli config set apikey <key>
+  urlquery-cli config set access private
+  urlquery-cli config set output ./downloads`,
 	Args: cobra.ExactArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
-		key := args[0]
-		value := args[1]
-
-		if !allowedConfigKeys[key] {
-			fmt.Printf("Error: unsupported config key '%s'\n", key)
-			os.Exit(1)
+	RunE: func(cmd *cobra.Command, args []string) error {
+		key, value := args[0], args[1]
+		if _, ok := configKeys[key]; !ok {
+			return fmt.Errorf("unknown key %q; keys are:\n%s", key, configKeyHelp())
 		}
-
-		if key == "access" && !allowedAccessValues[value] {
-			fmt.Printf("Error: invalid value for 'access'. Must be one of: public, restricted, private\n")
-			os.Exit(1)
+		if allowed, ok := configValues[key]; ok && !slices.Contains(allowed, value) {
+			return fmt.Errorf("%s must be one of %s", key, strings.Join(allowed, ", "))
 		}
-
-		configFile := viper.ConfigFileUsed()
-		if configFile == "" {
-			home, _ := os.UserHomeDir()
-			configFile = home + "/.urlquery-cli.yaml"
-			viper.SetConfigFile(configFile)
-		}
-
-		viper.Set(key, value)
-
-		// Save changes
-		if err := viper.WriteConfigAs(configFile); err != nil {
-			fmt.Println("Error saving config:", err)
-			os.Exit(1)
-		}
-
-		fmt.Printf("Config updated: %s = %s\n", key, value)
+		return updateConfig(func(settings map[string]string) { settings[key] = value }, "Saved "+key)
 	},
 }
 
 var configUnsetCmd = &cobra.Command{
 	Use:   "unset <key>",
-	Short: "Remove a configuration value",
-	Long: `Remove a configuration key from urlquery-cli settings.
-
-This deletes the specified key from the config file (~/.urlquery-cli.yaml),
-which will cause the CLI to fall back to default behavior for that setting.
-
-You can use this to clear values like API keys, output directories, or access modes.
-
-Examples:
-	urlquery-cli config unset apikey
-	urlquery-cli config unset useragent`,
-	Args: cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		key := args[0]
-
-		configFile := viper.ConfigFileUsed()
-		if configFile == "" {
-			home, _ := os.UserHomeDir()
-			configFile = home + "/.urlquery-cli.yaml"
-			viper.SetConfigFile(configFile)
-		}
-
-		if !viper.IsSet(key) {
-			fmt.Printf("Config key '%s' is not set.\n", key)
-			return
-		}
-
-		viper.Set(key, nil)  // Clear in memory
-		viper.ReadInConfig() // Load existing config
-		allSettings := viper.AllSettings()
-		delete(allSettings, key)
-
-		// Write updated config without the key
-		var buf bytes.Buffer
-		enc := yaml.NewEncoder(&buf)
-		defer enc.Close()
-		if err := enc.Encode(allSettings); err != nil {
-			fmt.Println("Error encoding config:", err)
-			os.Exit(1)
-		}
-
-		if err := os.WriteFile(configFile, buf.Bytes(), 0644); err != nil {
-			fmt.Println("Error writing config:", err)
-			os.Exit(1)
-		}
-
-		fmt.Printf("Config key '%s' has been removed.\n", key)
+	Short: "Remove a saved setting",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return updateConfig(func(settings map[string]string) { delete(settings, args[0]) }, "Removed "+args[0])
 	},
+}
+
+// updateConfig rewrites the config file with change applied. The file holds
+// the API key, so only the owner can read it.
+func updateConfig(change func(map[string]string), done string) error {
+	path, err := configPath()
+	if err != nil {
+		return err
+	}
+	settings := map[string]string{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := yaml.Unmarshal(data, &settings); err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	change(settings)
+	data, err := yaml.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return err
+	}
+	fmt.Println(done, "in", path)
+	return nil
+}
+
+func init() {
+	configCmd.AddCommand(configShowCmd, configSetCmd, configUnsetCmd)
+	rootCmd.AddCommand(configCmd)
 }

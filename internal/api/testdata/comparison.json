@@ -1,0 +1,117 @@
+{
+  "a": {
+    "report_id": "a",
+    "date": "2026-11-01T10:00:00Z",
+    "url": "https://example.com/",
+    "title": "Old",
+    "verdict": "phishing"
+  },
+  "b": {
+    "report_id": "b",
+    "date": "2026-11-28T10:00:00Z",
+    "url": "https://example.com/",
+    "title": "New",
+    "verdict": ""
+  },
+  "page": [
+    {
+      "name": "Title",
+      "a": "Old",
+      "b": "New",
+      "changed": true
+    },
+    {
+      "name": "IP",
+      "a": "192.0.2.1",
+      "b": "192.0.2.1",
+      "changed": false
+    }
+  ],
+  "dom": {
+    "kind": "changed",
+    "type": "document",
+    "url": "https://example.com/",
+    "a": {
+      "sha256": "aa",
+      "mime_type": "text/html",
+      "ssdeep": "3:a:b",
+      "tlsh": "T1",
+      "size": 10,
+      "available": true
+    },
+    "b": {
+      "sha256": "bb",
+      "mime_type": "text/html",
+      "ssdeep": "",
+      "tlsh": "",
+      "size": 12,
+      "available": true
+    },
+    "similarity": {
+      "method": "ssdeep",
+      "score": 88
+    }
+  },
+  "resources": [
+    {
+      "kind": "renamed",
+      "type": "script",
+      "url": "https://example.com/v2.js",
+      "previous_url": "https://example.com/v1.js",
+      "a": {
+        "sha256": "cc",
+        "mime_type": "",
+        "ssdeep": "",
+        "tlsh": "",
+        "size": 0,
+        "available": false
+      },
+      "b": {
+        "sha256": "cc",
+        "mime_type": "",
+        "ssdeep": "",
+        "tlsh": "",
+        "size": 0,
+        "available": false
+      },
+      "similarity": null
+    },
+    {
+      "kind": "missing",
+      "type": "image",
+      "url": "https://example.com/logo.png",
+      "a": {
+        "sha256": "dd",
+        "mime_type": "",
+        "ssdeep": "",
+        "tlsh": "",
+        "size": 0,
+        "available": false
+      },
+      "b": null,
+      "similarity": null
+    }
+  ],
+  "same_resources": 7,
+  "hosts": [
+    {
+      "kind": "new",
+      "value": "new.example",
+      "detail": "192.0.2.9"
+    }
+  ],
+  "cookies": [
+    {
+      "kind": "changed",
+      "value": "sid example.com /",
+      "detail": "secure → secure httponly"
+    }
+  ],
+  "detections": [
+    {
+      "kind": "missing",
+      "value": "Phishing - Example",
+      "detail": "high"
+    }
+  ]
+}

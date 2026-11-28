@@ -1,77 +1,83 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"strings"
+	"io"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
-	"github.com/urlquery/urlquery-api-go"
+
+	"github.com/urlquery/urlquery-cli/internal/api"
 )
 
 var reputationCmd = &cobra.Command{
-	Use:   "reputation <url>",
-	Short: "Check the reputation of a URL.",
-	Long: `Check the reputation of a given URL using urlquery.net
+	Use:   "reputation",
+	Short: "Look up or export URL reputation",
+}
 
-This command queries the urlquery reputation API.
-
-Requires a valid API key (set via 'config set apikey <value>' or the --apikey flag).
-
-Example:
-	urlquery-cli reputation http://example.com
-	urlquery-cli reputation www.youtube.com/watch?v=dQw4w9WgXcQ
-`,
-	Args: cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		reputation_url := args[0]
-
-		// API key
-		apikey := viper.GetString("apikey")
-
-		// Initialize API client
-		client := urlquery.NewClient(apikey)
-
-		// Fetch reputation data
-		response, err := client.ReputationCheck(reputation_url)
+var reputationLookupCmd = &cobra.Command{
+	Use:   "lookup <url>",
+	Short: "Show urlquery's verdict for a URL",
+	Long: `Show urlquery's verdict for a URL over the last 30 days: malicious, suspicious,
+benign or unknown. applied_to says whether it comes from the exact URL or its
+host name.`,
+	Example: `  urlquery-cli reputation lookup https://example.com/login --summary`,
+	Args:    cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := client()
 		if err != nil {
-			fmt.Printf("Error querying URL reputation: %v\n", err)
-			os.Exit(1)
+			return err
 		}
-
-		summary := viper.GetBool("summary")
-		if summary {
-
-			fmt.Println("🔎 Reputation Summary")
-			fmt.Println("────────────────────────────────────────────────────────────")
-			fmt.Printf("🔗 URL:     %s\n", response.Url)
-
-			// Optionally add a verdict icon
-			var verdictIcon string
-			switch response.Verdict {
-			case "malicious":
-				verdictIcon = "🚫"
-			case "suspicious":
-				verdictIcon = "⚠️"
-			case "benign":
-				verdictIcon = "✅"
-			default:
-				verdictIcon = "❔"
-				verdictIcon = ""
-			}
-			fmt.Printf("🛡️  Verdict: %s %s\n", verdictIcon, strings.Title(response.Verdict))
-			return
-		}
-
-		// Default JSON output
-		out, err := json.MarshalIndent(response, "", "  ")
+		data, err := c.LookupReputation(cmd.Context(), args[0])
 		if err != nil {
-			fmt.Println("Error formatting response:", err)
-			os.Exit(1)
+			return err
 		}
-		fmt.Println(string(out))
-
+		return show(cmd, data, func(w *tabwriter.Writer, r api.ReputationLookup) {
+			fmt.Fprintln(w, "VERDICT\tAPPLIED TO\tINPUT")
+			fmt.Fprintf(w, "%s\t%s\t%s\n", r.Verdict, r.AppliedTo, r.Input)
+		})
 	},
+}
+
+var reputationExportCmd = &cobra.Command{
+	Use:   "export",
+	Short: "Export reputation indicators as NDJSON",
+	Long: `Export urlquery's reputation indicators as NDJSON: a metadata record, one
+record per indicator, and a completion record last. An export without the
+completion record is incomplete; discard it. Needs the reputation_export
+capability.
+
+The export goes to standard output, or to --file.`,
+	Example: `  urlquery-cli reputation export --timeframe 7d --type url --type domain --file indicators.ndjson`,
+	Args:    cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := client()
+		if err != nil {
+			return err
+		}
+		flags := cmd.Flags()
+		var request api.ExportRequest
+		request.Timeframe, _ = flags.GetString("timeframe")
+		request.AsOf, _ = flags.GetString("as-of")
+		request.Types, _ = flags.GetStringArray("type")
+		file, _ := flags.GetString("file")
+		if file == "" {
+			file = "-"
+		}
+		return save(file, func(w io.Writer) error {
+			return c.ExportReputation(cmd.Context(), request, w)
+		})
+	},
+}
+
+func init() {
+	addSummary(reputationLookupCmd)
+	flags := reputationExportCmd.Flags()
+	flags.String("timeframe", "", "how far back: a number followed by h or d, or all (default from the API)")
+	flags.String("as-of", "", "RFC 3339 time the export is evaluated at (default now)")
+	flags.StringArray("type", nil, "indicator type to include (repeatable; default all)")
+	flags.String("file", "", "file to save to (default standard output)")
+
+	reputationCmd.AddCommand(reputationLookupCmd, reputationExportCmd)
+	rootCmd.AddCommand(reputationCmd)
 }

@@ -1,150 +1,77 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
 
-func TestNewClient(t *testing.T) {
-	tests := []struct {
-		name    string
-		opts    []OptionsClientFunc
-		wantErr bool
-	}{
-		{
-			name:    "default client",
-			opts:    nil,
-			wantErr: false,
-		},
-		{
-			name:    "client with API key",
-			opts:    []OptionsClientFunc{ApiKey("test-key")},
-			wantErr: false,
-		},
-		{
-			name:    "client with custom base URL",
-			opts:    []OptionsClientFunc{ApiGWBase("https://custom.api.com")},
-			wantErr: false,
-		},
-	}
+func testClient(t *testing.T, handler http.HandlerFunc) *Client {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	return New("key-1", BaseURL(server.URL), HTTPClient(server.Client()))
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			client, err := NewClient(tt.opts...)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("NewClient() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if !tt.wantErr && client == nil {
-				t.Error("NewClient() returned nil client")
-			}
-		})
+func TestSendReturnsEnvelopeData(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.Method != http.MethodPost || r.URL.Path != "/public/v2/submissions" || r.Header.Get("x-apikey") != "key-1" ||
+			string(body) != `{"url":"https://example.com","tags":["a"]}` {
+			t.Errorf("request %s %s key=%q body=%s", r.Method, r.URL.Path, r.Header.Get("x-apikey"), body)
+		}
+		w.Write([]byte(`{"success":true,"data":{"queue_id":"q1","status":"queued"}}`))
+	})
+	data, err := c.Submit(t.Context(), SubmissionRequest{URL: "https://example.com", Tags: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Submission
+	if err := Decode(data, &s); err != nil || s.QueueID != "q1" || s.Status != "queued" {
+		t.Fatalf("submission %+v %v", s, err)
 	}
 }
 
-func TestHttpClient_NewRequest(t *testing.T) {
-	client, err := NewClient(ApiKey("test-key"))
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
+func TestErrorEnvelope(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "limit=5&query=domain%3Aexample.com" {
+			t.Errorf("query %s", r.URL.RawQuery)
+		}
+		w.Header().Set("Retry-After", "27")
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"success":false,"error":{"http_code":429,"error":"RATE_LIMIT_EXCEEDED","message":"quota\n exhausted"}}`))
+	})
+	_, err := c.SearchReports(t.Context(), "domain:example.com", 5, 0)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 429 || apiErr.Code != "RATE_LIMIT_EXCEEDED" || apiErr.RetryAfter != "27" {
+		t.Fatalf("error %#v", err)
 	}
-
-	req, err := client.NewRequest("GET", "/test", nil)
-	if err != nil {
-		t.Fatalf("NewRequest() error = %v", err)
-	}
-
-	if req.Header.Get("x-apikey") != "test-key" {
-		t.Error("API key header not set correctly")
-	}
-
-	if req.Header.Get("User-Agent") != DefaultUserAgent {
-		t.Error("User-Agent header not set correctly")
-	}
-
-	if req.Header.Get("Accept") != "application/json" {
-		t.Error("Accept header not set correctly")
+	if err.Error() != "429 RATE_LIMIT_EXCEEDED: quota exhausted (retry after 27s)" {
+		t.Fatalf("message %q", err.Error())
 	}
 }
 
-func TestApiKey(t *testing.T) {
-	client := &httpClient{}
-	opt := ApiKey("test-key")
-
-	err := opt(client)
-	if err != nil {
-		t.Errorf("ApiKey() error = %v", err)
+func TestDownload(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/public/v2/reports/r1/screenshot" {
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("png-bytes"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]any{"success": false, "error": map[string]any{"http_code": 404, "error": "NOT_FOUND", "message": "report not found"}})
+	})
+	var out bytes.Buffer
+	contentType, err := c.Screenshot(t.Context(), "r1", &out)
+	if err != nil || contentType != "image/png" || out.String() != "png-bytes" {
+		t.Fatalf("screenshot %q %q %v", contentType, out.String(), err)
 	}
-
-	if client.apiKey != "test-key" {
-		t.Errorf("ApiKey not set correctly, got %s, want test-key", client.apiKey)
-	}
-}
-
-func TestApiGWBase(t *testing.T) {
-	client := &httpClient{}
-	testURL := "https://custom.api.com"
-	opt := ApiGWBase(testURL)
-
-	err := opt(client)
-	if err != nil {
-		t.Errorf("ApiGWBase() error = %v", err)
-	}
-
-	if client.baseURL != testURL {
-		t.Errorf("BaseURL not set correctly, got %s, want %s", client.baseURL, testURL)
-	}
-}
-
-func TestHttpClient_DoRequest(t *testing.T) {
-	// Create a test server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status": "ok"}`))
-	}))
-	defer server.Close()
-
-	client, err := NewClient(ApiGWBase(server.URL), ApiKey("test-key"))
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	resp, err := client.DoRequest("GET", "/test", nil)
-	if err != nil {
-		t.Fatalf("DoRequest() error = %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("Expected status code %d, got %d", http.StatusOK, resp.StatusCode)
-	}
-}
-
-func TestDefaultClient(t *testing.T) {
-	if DefaultClient == nil {
-		t.Error("DefaultClient should not be nil")
-	}
-
-	// Test that DefaultClient has expected defaults
-	req, err := DefaultClient.NewRequest("GET", "/test", nil)
-	if err != nil {
-		t.Fatalf("DefaultClient.NewRequest() error = %v", err)
-	}
-
-	if req.URL.Host != "api.urlquery.net" {
-		t.Errorf("Expected default host api.urlquery.net, got %s", req.URL.Host)
-	}
-}
-
-func TestClientTimeout(t *testing.T) {
-	client, err := NewClient()
-	if err != nil {
-		t.Fatalf("Failed to create client: %v", err)
-	}
-
-	// Test that client was created successfully
-	if client == nil {
-		t.Error("Expected non-nil client")
+	var apiErr *APIError
+	if err := c.Resource(t.Context(), "r2", "abc", &out); !errors.As(err, &apiErr) || apiErr.Code != "NOT_FOUND" {
+		t.Fatalf("missing resource: %v", err)
 	}
 }

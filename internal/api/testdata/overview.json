@@ -1,0 +1,130 @@
+{
+  "report_id": "0bd0eba2-82c7-4c39-bdec-dfa9d9fc582e",
+  "version": 0,
+  "status": "",
+  "tags": null,
+  "date": "2026-11-28T19:31:47Z",
+  "url": {
+    "schema": "",
+    "addr": "login.example.com/verify",
+    "fqdn": "",
+    "domain": "",
+    "tld": ""
+  },
+  "ip": {
+    "addr": "192.0.2.10",
+    "asn": 0,
+    "as": "",
+    "country": "",
+    "country_code": ""
+  },
+  "final": {
+    "url": {
+      "schema": "",
+      "addr": "",
+      "fqdn": "",
+      "domain": "",
+      "tld": ""
+    },
+    "title": ""
+  },
+  "submit": {
+    "url": {
+      "schema": "",
+      "addr": "",
+      "fqdn": "",
+      "domain": "",
+      "tld": ""
+    },
+    "ip": {
+      "addr": "",
+      "asn": 0,
+      "as": "",
+      "country": "",
+      "country_code": ""
+    },
+    "tags": null,
+    "meta": null
+  },
+  "settings": {
+    "access": "",
+    "device_type": "",
+    "expires_at": "",
+    "useragent": "",
+    "referer": "",
+    "cookies": null,
+    "exit_node": ""
+  },
+  "detection": {
+    "ids": [
+      {
+        "sensor_name": "",
+        "title": "ET PHISHING",
+        "description": "",
+        "date": "",
+        "timestamp": 0,
+        "ip_dst": {
+          "addr": "",
+          "asn": 0,
+          "as": "",
+          "country": "",
+          "country_code": ""
+        },
+        "ip_src": {
+          "addr": "",
+          "asn": 0,
+          "as": "",
+          "country": "",
+          "country_code": ""
+        },
+        "severity": "",
+        "alert": "",
+        "source": ""
+      }
+    ],
+    "analyzer": [
+      {
+        "sensor_name": "",
+        "sensor_type": "",
+        "title": "kit_rule",
+        "description": "",
+        "scan_date": "",
+        "alert": "",
+        "trigger": "",
+        "verdict": "",
+        "severity": "",
+        "comment": "",
+        "link": null,
+        "meta": null
+      },
+      {
+        "sensor_name": "",
+        "sensor_type": "",
+        "title": "other_rule",
+        "description": "",
+        "scan_date": "",
+        "alert": "",
+        "trigger": "",
+        "verdict": "",
+        "severity": "",
+        "comment": "",
+        "link": null,
+        "meta": null
+      }
+    ],
+    "urlquery": [
+      {
+        "sensor_name": "",
+        "alert": "Phishing - Example",
+        "trigger": "",
+        "verdict": "",
+        "severity": "",
+        "comment": "",
+        "tags": null,
+        "meta": null
+      }
+    ]
+  },
+  "summary": null,
+  "hosts": null
+}

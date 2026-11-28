@@ -1,28 +1,36 @@
 package api
 
 import (
-	"fmt"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"net/url"
 )
 
-type ReputationResult struct {
-	Url     string `json:"url"`
-	Verdict string `json:"verdict"`
+// LookupReputation returns urlquery's verdict for a URL over the last 30 days.
+func (c *Client) LookupReputation(ctx context.Context, rawURL string) (json.RawMessage, error) {
+	return c.send(ctx, http.MethodPost, "/reputation/lookup", map[string]string{"url": rawURL})
 }
 
-func CheckReputation(query string) (*ReputationResult, error) {
-	return DefaultClient.CheckReputation(query)
+// ExportRequest selects a reputation export. Zero values use the API defaults.
+type ExportRequest struct {
+	// Timeframe is a number followed by h or d, or all.
+	Timeframe string
+	// AsOf is an RFC 3339 time.
+	AsOf  string
+	Types []string
 }
 
-func (api httpClient) CheckReputation(query string) (*ReputationResult, error) {
-	var reply ReputationResult
-
-	endpoint := fmt.Sprintf("/public/v1/reputation/check/?query=%s", url.QueryEscape(query))
-	resp, err := api.DoRequest("GET", endpoint, nil)
-	if err != nil {
-		return nil, err
+// ExportReputation streams the NDJSON reputation export to w. The last line
+// is a completion record; an export without one is incomplete.
+func (c *Client) ExportReputation(ctx context.Context, request ExportRequest, w io.Writer) error {
+	query := url.Values{}
+	setString(query, "timeframe", request.Timeframe)
+	setString(query, "as_of", request.AsOf)
+	for _, t := range request.Types {
+		query.Add("type", t)
 	}
-
-	err = DecodeResponse(resp, &reply)
-	return &reply, err
+	_, err := c.download(ctx, "/reputation/export", query, w)
+	return err
 }

@@ -1,144 +1,225 @@
+// Package cmd holds the urlquery-cli commands.
 package cmd
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+
+	"github.com/urlquery/urlquery-cli/internal/api"
 )
 
-var cfgFile string
-var outputSummary bool
-
-// Version information
-var (
-	version   = "dev"
-	buildTime = "unknown"
-	gitCommit = "unknown"
-)
-
-// SetVersionInfo sets the version information for the CLI
-func SetVersionInfo(v, bt, gc string) {
-	version = v
-	buildTime = bt
-	gitCommit = gc
-	rootCmd.Version = v
-}
-
-func init() {
-	cobra.OnInitialize(initConfig)
-
-	// Config file path flag (not used as a Viper key)
-	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "Path to config file (default is $HOME/.urlquery-cli.yaml)")
-
-	// Global flags
-	rootCmd.PersistentFlags().String("apikey", "", "API Key (can also be set via config file or URLQUERY_APIKEY env var)")
-	viper.BindPFlag("apikey", rootCmd.PersistentFlags().Lookup("apikey"))
-
-	rootCmd.PersistentFlags().String("output", "", "Location to store downloaded data (reports, screenshots, files)")
-	viper.BindPFlag("output", rootCmd.PersistentFlags().Lookup("output"))
-
-	rootCmd.PersistentFlags().Bool("summary", false, "Show a summary output instead of full json")
-	viper.BindPFlag("summary", rootCmd.PersistentFlags().Lookup("summary"))
-
-	// env settings
-	viper.SetEnvPrefix("urlquery")
-	viper.AutomaticEnv()
-
-	// Submit command flags
-	submitCmd.Flags().String("useragent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0", "Custom user-agent for the submission")
-	submitCmd.Flags().String("access", "public", "Set access level: public, restricted, or private")
-	submitCmd.Flags().String("tags", "", "Comma-separated tags to label the submission (e.g. phishing,malware)")
-	viper.BindPFlag("useragent", submitCmd.Flags().Lookup("useragent"))
-	viper.BindPFlag("access", submitCmd.Flags().Lookup("access"))
-	viper.BindPFlag("tags", submitCmd.Flags().Lookup("tags"))
-	submitCmd.AddCommand(submitStatusCmd)
-
-	// Search command flags
-	searchCmd.Flags().IntVar(&limitSearch, "limit", 10, "Maximum number of results to return")
-	searchCmd.Flags().IntVar(&offsetSearch, "offset", 0, "Offset for paginated search results")
-
-	reportCmd.Flags().BoolVar(&outputSummary, "summary", false, "Show summary output instead of full report")
-
-	// Register commands
-	rootCmd.AddCommand(configCmd)
-	rootCmd.AddCommand(reportCmd)
-	rootCmd.AddCommand(submitCmd)
-	rootCmd.AddCommand(reputationCmd)
-	rootCmd.AddCommand(searchCmd)
-	rootCmd.AddCommand(versionCmd)
-
-	// Add subcommands
-	configCmd.AddCommand(configShowCmd)
-	configCmd.AddCommand(configSetCmd)
-	configCmd.AddCommand(configUnsetCmd)
-}
+const configName = ".urlquery-cli"
 
 var rootCmd = &cobra.Command{
 	Use:   "urlquery-cli",
-	Short: "CLI for interacting with urlquery.net",
-	Long:  `A command-line interface for querying and analyzing URLs via the urlquery API.`,
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		initConfig()
+	Short: "Command-line client for the urlquery v2 API",
+	Long: `urlquery-cli calls the urlquery v2 API (/public/v2): submit URLs, read and
+search reports, look up reputation, explore hosts, and manage YARA rules,
+watchlists and page monitors.
 
-		// Skip API key check for config-related commands
-		if cmd.Name() == "config" || cmd.HasParent() && cmd.Parent().Name() == "config" {
-			return
-		}
+Output is the API's JSON data. Commands with a natural table, such as lists,
+also take --summary.
 
-		// Override with flags **only if they are set**
-		if cmd.Flags().Changed("apikey") {
-			viper.Set("apikey", cmd.Flag("apikey").Value.String())
-		}
-
-		if cmd.Flags().Changed("output") {
-			viper.Set("output", cmd.Flag("output").Value.String())
-		}
-
-		if cmd.Flags().Changed("summary") {
-			viper.Set("summary", cmd.Flag("summary").Value.String())
-		}
-
-		if cmd.Flags().Changed("apigw_base") {
-			viper.Set("apigw_base", cmd.Flag("apigw_base").Value.String())
-		}
-
-		// Check API key value
-		apiKey := viper.GetString("apikey")
-		if apiKey == "" {
-			fmt.Println("Error: API Key is required. Set it via 'config set apikey <value>' or use the --apikey flag.")
-			os.Exit(1)
-		}
+Settings come from flags, then URLQUERY_* environment variables, then
+~/.urlquery-cli.yaml (see 'urlquery-cli config').`,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		return loadConfig()
 	},
 }
 
-func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
+func init() {
+	flags := rootCmd.PersistentFlags()
+	flags.String("apikey", "", "API key (default from config or URLQUERY_APIKEY)")
+	flags.String("base-url", "", "API address (default "+api.DefaultBaseURL+")")
+	flags.String("output", "", "directory for downloaded files (default the current directory)")
+	_ = viper.BindPFlag("apikey", flags.Lookup("apikey"))
+	_ = viper.BindPFlag("base_url", flags.Lookup("base-url"))
+	_ = viper.BindPFlag("output", flags.Lookup("output"))
+}
+
+// Execute runs the CLI, which reports version with --version. Ctrl-C
+// cancels the request in flight.
+func Execute(version string) {
+	rootCmd.Version = version
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := rootCmd.ExecuteContext(ctx)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
 
-func initConfig() {
-
-	if cfgFile != "" {
-		viper.SetConfigFile(cfgFile)
-	} else {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			fmt.Println("Error finding home directory:", err)
-			os.Exit(1)
-		}
-		viper.AddConfigPath(home)
-		viper.SetConfigName(".urlquery-cli")
-		viper.SetConfigType("yaml")
+// configPath is the config file, in the home directory.
+func configPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("find home directory: %w", err)
 	}
+	return filepath.Join(home, configName+".yaml"), nil
+}
 
-	viper.SetEnvPrefix("urlquery")
+func loadConfig() error {
+	path, err := configPath()
+	if err != nil {
+		return err
+	}
+	viper.SetConfigFile(path)
+	viper.SetEnvPrefix("URLQUERY")
+	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	viper.AutomaticEnv()
-
-	if err := viper.ReadInConfig(); err == nil {
-		// fmt.Println("Using config file:", viper.ConfigFileUsed())
+	if err := viper.ReadInConfig(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		var notFound viper.ConfigFileNotFoundError
+		if !errors.As(err, &notFound) {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
 	}
+	return nil
+}
+
+// client returns an API client for the configured key and address.
+func client() (*api.Client, error) {
+	key := viper.GetString("apikey")
+	if key == "" {
+		return nil, errors.New("an API key is required: run 'urlquery-cli config set apikey <key>', set URLQUERY_APIKEY, or pass --apikey")
+	}
+	return api.New(key, api.BaseURL(viper.GetString("base_url"))), nil
+}
+
+// addSummary gives commands the --summary flag.
+func addSummary(cmds ...*cobra.Command) {
+	for _, cmd := range cmds {
+		cmd.Flags().Bool("summary", false, "print a short table instead of JSON")
+	}
+}
+
+func summary(cmd *cobra.Command) bool {
+	value, _ := cmd.Flags().GetBool("summary")
+	return value
+}
+
+// printJSON prints API data indented.
+func printJSON(data json.RawMessage) error {
+	var out bytes.Buffer
+	if err := json.Indent(&out, data, "", "  "); err != nil {
+		return fmt.Errorf("%w: %v", api.ErrInvalidResponse, err)
+	}
+	out.WriteByte('\n')
+	_, err := out.WriteTo(os.Stdout)
+	return err
+}
+
+// show prints data as JSON, or decodes it into model and prints the
+// summary with --summary.
+func show[T any](cmd *cobra.Command, data json.RawMessage, print func(*tabwriter.Writer, T)) error {
+	if !summary(cmd) {
+		return printJSON(data)
+	}
+	var model T
+	if err := api.Decode(data, &model); err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	print(w, model)
+	return w.Flush()
+}
+
+// outputFile returns where to save a download: file when given, else name in
+// the output directory. "-" is standard output.
+func outputFile(file, name string) string {
+	if file != "" {
+		return file
+	}
+	return filepath.Join(viper.GetString("output"), name)
+}
+
+// save writes a download to path, or to standard output for "-". The file is
+// removed again when the download fails.
+func save(path string, download func(io.Writer) error) error {
+	if path == "-" {
+		return download(os.Stdout)
+	}
+	if dir := filepath.Dir(path); dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := download(f); err != nil {
+		f.Close()
+		os.Remove(path)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "Saved", path)
+	return nil
+}
+
+// readSource reads a file, or standard input for "-".
+func readSource(path string) (string, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// short trims a value for a table column.
+func short(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	return value[:max-1] + "…"
+}
+
+// timestamp shortens an RFC 3339 time to "2006-01-02 15:04:05" (UTC as sent).
+func timestamp(value string) string {
+	if len(value) < 19 {
+		return value
+	}
+	return strings.Replace(value[:19], "T", " ", 1)
+}
+
+// nextPage prints how to fetch the next cursor page.
+func nextPage(w io.Writer, page api.CursorPage) {
+	if page.HasMore && page.NextCursor != "" {
+		fmt.Fprintf(w, "\nmore: --cursor %s\n", page.NextCursor)
+	}
+}
+
+// addListFlags adds cursor paging flags.
+func addListFlags(cmd *cobra.Command) {
+	cmd.Flags().Int("limit", 0, "results per page (default from the API)")
+	cmd.Flags().String("cursor", "", "cursor from the previous page")
+}
+
+func listRequest(cmd *cobra.Command) api.ListRequest {
+	limit, _ := cmd.Flags().GetInt("limit")
+	cursor, _ := cmd.Flags().GetString("cursor")
+	return api.ListRequest{Limit: limit, Cursor: cursor}
 }
